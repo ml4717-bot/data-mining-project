@@ -7,13 +7,6 @@ Original file is located at
     https://colab.research.google.com/drive/1hW2qFzgnr-z5eZ_dkwRMA_3u4ITHxZ0H
 """
 
-from google.colab import drive; drive.mount('/content/drive')
-RESULTS = "/content/drive/MyDrive/sdf_moe/results.csv"
-os.makedirs(os.path.dirname(RESULTS), exist_ok=True)
-
-rows = (pd.read_csv(RESULTS, dtype={"shape": str, "sampler": str}).to_dict("records")
-        if os.path.exists(RESULTS) else [])
-
 !nvidia-smi
 import torch; print(torch.__version__, torch.cuda.is_available())
 
