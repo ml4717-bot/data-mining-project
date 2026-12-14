@@ -107,6 +107,9 @@ class Controls(unittest.TestCase):
             w = _orthogonal_gaussian(700, 35, torch.Generator().manual_seed(seed))
             self.assertLess(abs(float(w.mean())), 0.04)
             self.assertLess(abs(float(w.std()) - 1), 0.04)
+            # Squared Gaussian lengths follow chi-square(35), with variance 70.
+            lengths = w.square().sum(1)
+            self.assertTrue(45 < float(lengths.var()) < 100)
             unit = torch.nn.functional.normalize(w[:35])
             torch.testing.assert_close(unit @ unit.T, torch.eye(35), atol=1e-5, rtol=1e-4)
             self.assertTrue((w[::35, 0] > 0).any() and (w[::35, 0] < 0).any())

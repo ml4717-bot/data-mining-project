@@ -43,9 +43,9 @@ The notebook calls the same package and launcher. For a private checkout you can
 | D | Same model as C with independent area-uniform points | 415,201 |
 | E | Spatial linear attention with 256 random features and the points from B | 415,202 |
 
-The main setting uses 1,024 experts for B through E. A has no experts. We train A once per object and seed. For E we also evaluate the exact attention formula with the same learned parameters to isolate approximation error. We measure warm queries separately from the cost of building the cache.
+The main setting uses 1,024 experts for B through E. A has no experts. We train A once per object and seed. E trains through a fixed random projection. We switch to its exact spatial attention formula at the same learned weights to measure how much its predictions depend on those features. We measure warm queries separately from the cost of building the cache.
 
-Our primary outcome is mean absolute error on held-out near-surface queries with true distance within ±0.1. We also measure mesh distance, normal agreement, occupancy, expert utilization and runtime. Each object is one unit of analysis, even when we train it with three seeds.
+Our primary outcome is mean absolute error on held-out near-surface queries with true distance within ±0.1. We show surface distance on jointly successful designs beside field error and count missing surfaces. We also measure normal agreement, occupancy, expert utilization and runtime. Each object is one unit of analysis, even when we train it with three seeds.
 
 ## Experiment schedule
 
@@ -58,13 +58,13 @@ We use ten [Thingi10K designs](moe_sdf/thingi.csv) and ten [ShapeNetCore airplan
 | `hybrid` | B through E with 128, 256 and 512 experts, seed 0 | 27 | 540 |
 | `full` | Smaller expert counts with seeds 1 and 2 | 51 | 1,020 |
 
-Generate the exact per-object schedule with `python run.py plan --json work/schedule.json`. Enroll each dataset once. Lock the input list and check the geometry before starting. Use the same source and environment to resume. Start with one five-fit block on each machine, measure its time and check the forecast before committing to the full queue.
+Generate the exact per-object schedule with `python run.py plan --json work/schedule.json`. Enroll each dataset once. Lock the input list and review the private slices from `inspect_meshes.py` before starting. For GPU queues use `--by-object` to isolate outputs and keep one shared input cache per dataset. Use the same source and environment to resume. Start with one five-fit block on each machine, measure its time and check the forecast before committing to the full queue.
 
 ## Data and outputs
 
 - [Thingi10K](https://huggingface.co/datasets/Thingi10K/Thingi10K) supplies individual public STL files. Check the per-object license. The first ten entries are the primary designs. The remaining entries are ordered reserves.
 - [ShapeNet](https://shapenet.org/) requires authorized local access to `02691156.zip`. The operator checks the ten IDs against the archive. No meshes or credentials are included.
-- Keep each worker's `work/` directory private. Only combine approved `study/exchange` folders with the same protocol. The analysis checks receipts, reports missing jobs and keeps datasets separate. The [report guide](report/README.md) maps the tables to the research questions.
+- Keep each worker's `work/` directory private. Combine only approved exchange folders from the same protocol. GPU queues use `study/objects/<dataset>/<id>/exchange` and single-folder runs use `study/exchange`. The analysis checks receipts, reports missing jobs and keeps datasets separate. The [report guide](report/README.md) maps the tables to the research questions.
 - [Development examples](results/public/README.md) exercise the software on separate objects. They are excluded from the benchmark.
 
 ## Code map

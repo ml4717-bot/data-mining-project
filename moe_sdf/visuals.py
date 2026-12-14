@@ -5,7 +5,7 @@ import numpy as np
 import trimesh
 from . import data
 from .protocol import LABELS, METHODS
-from .worker import collect
+from .worker import collect, object_folder
 from .sampling import anchors
 from .analysis import _plot, save
 
@@ -96,6 +96,8 @@ def draw_anchors(ax, mesh, title, mark):
 
 def render(root, entry, quick, dest):
     folder = root / ("quick" if quick else "study")
+    if (folder / "objects").exists():
+        folder = object_folder(folder, entry)
     _, rows, _ = collect([folder / "exchange"], quick)
     obj = entry["object_id"]
     ds = entry["dataset"]

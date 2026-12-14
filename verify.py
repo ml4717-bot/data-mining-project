@@ -98,6 +98,9 @@ def validate(root, device, longer, figures=False):
                         surface_distance=row["surface_distance"],
                         train_s=row["train_s"],
                         elapsed_s=row["elapsed"],
+                        exact_band_mae=row.get("exact_band_mae"),
+                        output_mae_gap=row.get("output_mae_gap"),
+                        attention_l1=row.get("attention_l1"),
                     )
                 )
                 print(outcomes[-1], flush=True)

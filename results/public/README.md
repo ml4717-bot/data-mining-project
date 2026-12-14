@@ -26,13 +26,26 @@ We trained five models on each example with 6,000 updates, a batch of 16,384 and
 
 The sheet begins as an open rectangle. Our reference is the thin closed shell obtained from the repair step. C and D both have low band error, yet their reconstructions include small detached fragments below the sheet in this view. Their surface distances are larger than A's. The example illustrates why we record both metrics.
 
+### Sensitivity to the attention formula
+
+We held E's trained weights fixed and switched its random-feature gate to the corresponding exact spatial softmax. This changes the prediction substantially on both examples. The exact gate was never trained separately here.
+
+| Example | E band MAE | Exact gate band MAE | Mean absolute prediction gap | Attention L1 |
+|---|---:|---:|---:|---:|
+| Torus | 0.000335 | 0.05024 | 0.05033 | 0.651 |
+| Sheet | 0.0000390 | 0.01346 | 0.01407 | 1.204 |
+
 ## Query timing on the Mac
 
 [Raw measurements](timing.json) include 20 synchronized repetitions after five warmups for every setting. We use synthetic sphere anchors, batches of 1,024 positions and 256 positive features. Error bars mark the first and third quartiles. The warm query and cache construction have different vertical scales. These measurements describe this device only.
 
 ![Warm query and cache construction latency](timing.png)
 
-The fixed-size cache removes the expert dimension from the query calculation. Wall time can still vary with system load, memory use and device behavior. B at 64 experts was slower than at 128 on this run. We retain all settings.
+We shuffle the order of the settings in every round. E's median warm latency ranged from 0.81 to 0.87 ms across 64 to 16,384 experts. The fixed-size cache removes the expert dimension from the query calculation. Wall time can still vary with system load and device behavior. A [second sweep](timing-bulk.json) used batches of 16,384 queries up to 1,024 experts.
+
+## Short checks on the selected objects
+
+All ten Thingi10K designs and all ten selected ShapeNet airplanes passed local preparation and cross-section review. All ten airplane references required repair. We exercised the per-object queue on the Mac with 12 updates per fit, a batch of 256 and a 40³ grid. All 100 fits returned records and 11 had no zero surface. We used these runs only to verify execution, merging and missing-surface reporting. The study requires 6,000 updates and a 256³ grid.
 
 ## Local verification
 
@@ -44,6 +57,7 @@ On macOS with Python 3.12, the seven code cells in the notebook completed with t
 python verify.py --device mps --root work/checks
 python verify.py --device mps --root work/checks --long --figures
 python run.py timing --device mps --large --out work/checks/timing.json
+python run.py timing --device mps --batch 16384 --out work/checks/timing-bulk.json
 ```
 
 Use `--device cpu` or `--device cuda` on other platforms. The first command fetches only the public development STL if missing. The second uses generated objects. The short run and the full-budget examples share no training records. Timings include training and evaluation in `elapsed_s` and exclude object preparation. They should not be used to forecast a CUDA rental. The examples predate final changes to input validation and job handling. Their records stay outside the research exchange format.

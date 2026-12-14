@@ -1,126 +1,107 @@
 # GPU runbook
 
-We split by object. One process owns all methods and seeds for an object. Each GPU uses its own work directory, and all workers use the same source ZIP, environment and input manifest. Keep the experiment private until the team reviews what can be released.
+Use one CUDA GPU for the pilot. Keep the source, Python environment and inputs fixed once the first benchmark fit starts. Use an on-demand Linux x86-64 PyTorch image with Python 3.11 or 3.12. Put both the checkout and `work/` on persistent storage. Reserve space for checkpoints, samples and geometry. The full queue can use over 11 GB just for fit outputs.
 
-## 1. Start with one GPU
+Use only an authorized environment for ShapeNet. Keep meshes, checkpoints, slices and private reconstructions with the authorized operator. Transfer a reviewed source ZIP without credentials or a Git directory. Before renting, check the hourly quote, configure spending controls and schedule a stop. Ending a Python process leaves the machine running.
 
-Use a Linux x86-64 image with Python 3.11 or 3.12, CUDA-enabled PyTorch and a persistent working directory. For a first test we would choose a 24 GB GPU if available. A pilot measures whether the machine has enough memory. GPU memory alone does not establish throughput. Preparing meshes and measuring distances also use the CPU and system RAM.
+## 1. Verify one GPU
 
-- **RunPod** · Pick an on-demand Pod with a PyTorch image. Keep the checkout and work directory on storage that will persist if the process restarts.
-- **Vast.ai** · Use an on-demand PyTorch instance. Compare the full hourly quote and transfer charges. Verify the storage location before training.
-- **Colab** · Open [the notebook](../experiments.ipynb), select a GPU and upload the trusted source ZIP if requested. The demonstration is safe to run before configuring experiment data. Set `MOUNT_DRIVE` for a private Drive location. Run preparation before enabling the launch cell. A runtime reset requires restoring the same source and environment.
-
-Only use an approved environment for ShapeNet. Keep that archive, caches, checkpoints and reconstructed geometry with its authorized operator. Never copy credentials into notebook cells or a command history. When using a third-party host, transfer a reviewed source ZIP without the Git directory. Before starting, set a provider-side stop time and spending limit. Reserve funds for installation, idle time, storage and transfer. A process stopping does not terminate a rented machine.
-
-From the extracted project root in the active PyTorch environment, run
+From the extracted project root, check that the image has CUDA-enabled PyTorch. Preserve the host's CUDA packages. If installation proposes replacing them, stop and check the image.
 
 ```bash
 nvidia-smi
+python -m pip install --dry-run -r requirements.txt
 python -m pip install -r requirements.txt
-python -c "import torch, igl.copyleft.cgal; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"
+python -c "import torch, igl.copyleft.cgal; print(torch.__version__, torch.version.cuda); assert torch.cuda.is_available()"
+mkdir -p work
+python -m pip freeze > work/environment.txt
+python -m unittest discover -s tests
 python run.py fixture --device cuda
-python run.py run --quick --device cuda --root work/check
-python run.py timing --device cuda --out work/timing.json
+python run.py run --quick --tier full --device cuda --root work/check
+python run.py run --quick --tier full --device cuda --root work/check
 ```
 
-The last command times 64, 128, 256, 512 and 1,024 experts on an idle GPU with no training. Add `--large` for 4,096 and 16,384 if memory permits. Keep the same query batch for all sizes. Archive the timing file separately. Run the sweep once on a consistent device. Always specify `--device cuda` on a rented GPU so the program stops if CUDA is unavailable.
+The fixture checks predictions against CPU tensors. Expect 51 completed fits and then 51 skips. These short checks use a procedural torus. Keep them separate from research results. If benchmark inputs are pending, time five full-length procedural fits instead of waiting on a paid GPU.
 
-## 2. Prepare and inspect the objects
+```bash
+python run.py run --dataset demo --root work/pilot --tier core --device cuda
+python run.py forecast --inputs work/pilot/study/exchange --objects 10 --workers 1 --price 1.09
+```
 
-Each worker uses the same full list for its assigned dataset. Set a unique private root for each worker. The examples use folders relative to the checkout. Choose a persistent location on the host. If the same root is reused, its manifest stays locked.
+Test recovery in a separate demo root. Interrupt after the first `state.pt` appears, repeat the same command and check for a positive `resumed_at` and matching final errors against the uninterrupted demo. Investigate discrepancies before scaling. Use the measured real-object times below to refine the estimate.
 
-**Public Thingi10K**
+On one idle GPU measure cache construction separately from warm inference. Run these commands separately to bound memory use. Each sweep randomizes measurement order within rounds. The first covers up to 16,384 experts and the second measures larger batches through 1,024 experts.
+
+```bash
+python run.py timing --device cuda --large --out work/timing.json
+python run.py timing --device cuda --batch 16384 --out work/timing-bulk.json
+```
+
+## 2. Prepare and inspect inputs on CPU
+
+Prepare each dataset once on its authorized host. This can start before renting a GPU. The public command fetches only the selected objects. For offline use place the STL files in `work/thingi/raw/thingi10k/` by ID before preparing.
 
 ```bash
 python run.py prepare --dataset thingi10k --root work/thingi
+python inspect_meshes.py --dataset thingi10k --root work/thingi
 ```
 
-This retrieves only the selected public objects. To work offline, put the STL files in `work/thingi/raw/thingi10k/` named by ID. Allow space for the cache, 256³ meshes and local checkpoints. Review `work/thingi/qc/thingi10k.json` and confirm exclusions before launching. A network interruption can affect selection. If the list differs between hosts, reconcile inputs and prepare a fresh root before fitting.
-
-**ShapeNetCore airplanes**
+Use an authorized ZIP containing the ten paths `02691156/<model_id>/models/model_normalized.obj` in [airplanes.csv](../moe_sdf/airplanes.csv). Textures and materials are unnecessary. If the ZIP contains only the selected ten, document the selection as a fixed list. Only a complete category archive can verify the original sampling stride.
 
 ```bash
 python run.py prepare --dataset shapenet --archive /path/to/02691156.zip --root work/planes
+python inspect_meshes.py --dataset shapenet --root work/planes
 ```
 
-The ZIP must contain `02691156/<model_id>/models/model_normalized.obj` for all [ten exact IDs](../moe_sdf/airplanes.csv). Do not pad or truncate an ID. Geometry is read without materials. Look at the enrolled and excluded IDs and the displacement fields in `work/planes/qc/shapenet.json`. Confirm the ten labels against the archive before starting either production queue. If any object is missing, check the distribution and the reported ID. Do not silently switch categories or substitute airplanes.
+- Check the ten enrolled IDs, source hashes and exclusions in each root's `qc/` directory. A network error can substitute a reserve on Thingi10K. Resolve any unintended substitution in a fresh root. Airplanes have no substitutes.
+- Review **every** PNG and `summary.json` in `qc/<dataset>-inspection/`. Dark regions indicate the interior. Thin walls or outside points hidden in all 14 ray directions are warnings. Intentional cavities and deep concavities can trigger them. Center slices can miss off-center defects.
+- Compare suspect slices with the source before any fit. Retain intentional cavities and disclose them. Pause that dataset on an unexplained hollow fuselage or missing component and resolve the reference before training. Never change enrollment based on model scores. Report unfilled slots and keep results descriptive when a requested slot is unfilled or fewer than eight designs remain.
+- For hosts without shared storage, copy only authorized prepared inputs (`raw/`, `cache/`, `manifests/`, `qc/`) to fresh roots in the same approved environment. Verify identical manifests and software on all workers for a dataset.
 
-## 3. Time the first complete object
+## 3. Pilot one object per dataset
 
-Run one command per dataset on the designated machine. The following jobs use the actual 6,000-update budget. The pilot is limited to the first assigned object. Repeating it completes outstanding fits on that object only.
+The GPU commands below use **one output folder per object**. Each worker reads the same prepared inputs. Keep `--by-object` on every research command. The notebook's single-worker layout uses its own separate root.
 
 ```bash
-python run.py run --dataset thingi10k --root work/thingi --tier core --pilot --device cuda
-python run.py run --dataset shapenet --root work/planes --tier core --pilot --device cuda
+python run.py run --by-object --pilot --dataset thingi10k --root work/thingi --tier core --device cuda
+python run.py run --by-object --pilot --dataset shapenet --root work/planes --tier core --device cuda
 ```
 
-If testing before the real data is available, choose a separate procedural pilot instead.
+Each command trains five models on the first enrolled object at 6,000 updates. Rerunning skips completed fits. Look in each object's `exchange/records/*.json` for `peak_cuda_allocated_bytes`, `elapsed_s`, `resumed_at` and `status`. Keep accuracy scores hidden while choosing the tier. Preserve checkpoints for diagnostics and recovery.
+
+## 4. Forecast and release one tier at a time
+
+Run a forecast for each dataset. Replace example worker counts, per-GPU hourly prices, enrolled counts and time windows with your actual values.
 
 ```bash
-python run.py run --dataset demo --limit 2 --root work/pilot --tier core --device cuda
+python run.py forecast --inputs work/thingi/study/objects/thingi10k/*/exchange --objects 10 --workers 2 --price 1.09 --minutes 300
+python run.py forecast --inputs work/planes/study/objects/shapenet/*/exchange --objects 10 --workers 2 --price 1.09 --minutes 300
 ```
 
-Use only completion status, numerical checks, memory, elapsed times and hardware to size the queue. Keep scores and reconstructed surfaces hidden until scope is fixed. The field `peak_cuda_allocated_bytes` measures peak PyTorch allocation during a fit. Leave room for the CUDA runtime and other processes. After the first object, choose a fixed partition before starting a second object. Time the second object on that partition before starting a long queue. Include completed research jobs only when the protocol is unchanged. Procedural examples never enter the research cohort.
+The forecast uses the slowest uninterrupted pilot by method, substitutes 1,024-expert times for unmeasured K, budgets preparation per stage and divides the longest workload by 0.75 before adding 45 minutes. It estimates a fresh queue. For a shared four-GPU rental running both datasets concurrently, multiply the **longer** forecast in hours by the **whole machine** hourly price. For separate independently stopped rentals add the two costs. Allow for installation, enrollment, storage, transfers and work already billed.
 
-## 4. Estimate cost and select the queue
+Start with `core` everywhere. After checking coverage and time, advance all workers to `main`, then `hybrid`, then `full`. Each worker finishes the requested tier for an object before visiting the next. Jumping directly to full puts cohort coverage at risk. Completed fits carry forward.
 
-Use the current hourly price per worker. The example uses a hypothetical $0.50, two identical workers and a five-hour window. Replace these numbers.
+## 5. Parallel example
+
+Use one terminal per GPU, preferably in tmux. On a single authorized four-GPU machine with both datasets prepared, the first two GPUs handle alternating designs and the other two handle alternating airplanes. Use device 0 on each separate single-GPU host. For a single worker omit `--shard`. A pilot remains in its object's folder.
 
 ```bash
-python run.py forecast --inputs work/thingi/study/exchange --objects 10 --workers 2 --price 0.50 --minutes 300
+CUDA_VISIBLE_DEVICES=0 python run.py run --by-object --dataset thingi10k --root work/thingi --tier core --shard 0/2 --device cuda
+CUDA_VISIBLE_DEVICES=1 python run.py run --by-object --dataset thingi10k --root work/thingi --tier core --shard 1/2 --device cuda
+CUDA_VISIBLE_DEVICES=2 python run.py run --by-object --dataset shapenet --root work/planes --tier core --shard 0/2 --device cuda
+CUDA_VISIBLE_DEVICES=3 python run.py run --by-object --dataset shapenet --root work/planes --tier core --shard 1/2 --device cuda
 ```
 
-Use the exchange folder produced by `run.py run`. The separate development CSV from `verify.py` cannot be used for forecasting. The output models a fresh queue. It uses the slowest uninterrupted pilot per method and K and substitutes the 1,024-expert measurement where a smaller K is unmeasured. It divides the longest worker estimate by 0.75 and adds 45 minutes. The estimate includes one sample preparation or reload per stage and object. Missing reload times use the slowest first-stage preparation. Account separately for prior work, enrollment, mesh repair, restarts, storage and transfer. Do not interpret a projection as a guarantee. Check measured progress after each new configuration.
+Never assign the same object to concurrent workers. Use the same accelerator model and environment to resume. Each object retains its original partition even when the GPU count changes between completed tiers. The worker retries a transient I/O error once. A recorded failed fit stops that object, continues to the next and returns exit 2 at the end. Unexpected exceptions and mismatched inputs still halt the worker. Inspect logs periodically. A soft `--minutes 90` limit stops admitting new fits after 90 minutes and returns exit 3 for unfinished work. An active fit finishes. The provider must stop billing separately.
 
-One worker can continue from its current root. Start at `core`, then change the tier to `main`, `hybrid` or `full`. Previously completed jobs with matching identities are skipped.
+## 6. Collect and verify
 
-```bash
-python run.py run --dataset thingi10k --root work/thingi --tier core --device cuda
-# After both core queues pass inspection, change --tier core to --tier main.
-```
-
-Only advance when the preceding tier is complete for both datasets. Unlike `--pilot`, `--max-jobs` counts new attempts on each invocation. A planned `--max-jobs` stop returns exit code 0 with status `incomplete` if more fits remain. A time cutoff returns exit code 3 when it leaves work pending. Use `--minutes 90` to stop admitting new fits after 90 minutes. A fit already started runs to completion. This option cannot enforce a spending limit.
-
-## 5. Use multiple GPUs
-
-Choose a fixed worker count before the main queue. For example, two workers splitting ten designs own indices 0, 2, 4, 6, 8 and 1, 3, 5, 7, 9 respectively. Each index is an object slot in the locked manifest. The first worker may reuse the five completed pilot jobs on slot 0. If more slots have already been processed on an unsharded root, continue with a single worker for that dataset. Avoid reassigning a partly completed object.
-
-Run these commands in separate terminals, one per GPU. On separate single-GPU hosts use local device 0 on both. Each private root must have the same enrolled list. For ShapeNet, prepare each root with the authorized archive first. Use an identical software image. Check that the manifest files match before launching. For local private roots on the same host, run
+Copy only approved `exchange` directories, keeping each object's manifests and records together. Use the highest attempted tier. Use a fresh report directory each time. The example assumes both datasets are present and the full tier has started.
 
 ```bash
-python run.py prepare --dataset thingi10k --root work/thingi-1
-cmp work/thingi/manifests/thingi10k.json work/thingi-1/manifests/thingi10k.json
-```
-
-If the files differ, stop before training. An authorized operator can copy the original private `raw`, `manifests`, `qc` and `cache` directories to a fresh root within the same approved environment. Leave prior runs and checkpoints in their original roots.
-
-```bash
-# Register the partition on worker zero. Its five existing fits are reused.
-CUDA_VISIBLE_DEVICES=0 python run.py run --dataset thingi10k --root work/thingi --tier core --shard 0/2 --device cuda --pilot
-# Check the first block on the second GPU before releasing either queue.
-CUDA_VISIBLE_DEVICES=1 python run.py run --dataset thingi10k --root work/thingi-1 --tier core --shard 1/2 --device cuda --pilot
-# After checking both pilots, complete only the core tier.
-CUDA_VISIBLE_DEVICES=0 python run.py run --dataset thingi10k --root work/thingi --tier core --shard 0/2 --device cuda
-CUDA_VISIBLE_DEVICES=1 python run.py run --dataset thingi10k --root work/thingi-1 --tier core --shard 1/2 --device cuda
-```
-
-To divide each dataset over four GPUs, use `0/4` through `3/4` with four private roots and one visible GPU per process. A group of four GPUs across both datasets can use two per dataset. Access restrictions still apply.
-
-## 6. Recover and collect
-
-- A checkpoint includes optimizer, scheduler, random generator, step, model, source configuration and device information. Reissue the same command in the same environment and root. Completed records are skipped. Incomplete fits resume at the most recent saved checkpoint.
-- The application retries a transient I/O failure once. An out-of-memory error or persistent failure halts the worker with exit code 2. Inspect local diagnostics. Preserve failed records separately. Resolve the cause and use a clean root for a new attempt. Supply only the rebuilt shard to the report and disclose the failed attempt in the write-up. Conflicting records cannot be merged. Do not silently adjust batch size, precision or source during the study.
-- For a verified protocol problem use a new root and regenerate every affected comparison. A job with no zero surface can have a valid field error. Preserve it.
-- Copy only approved `study/exchange` directories to the analysis machine. Keep the subdirectories `manifests` and `records` together. Keep inputs from different workers in distinct directories. Separately copy the permitted timing JSON.
-- Verify the copies and back up private checkpoints before terminating a rental. Check for billable attached storage after shutdown.
-
-## 7. Generate the study tables
-
-Use the highest scheduled tier for the coverage ledger. Changing the requested report tier never trains a model. Use a new output directory for each snapshot.
-
-```bash
-python run.py report --inputs work/thingi/study/exchange work/planes/study/exchange --tier full --timing work/timing.json --out work/report
+python run.py report --inputs work/thingi/study/objects/thingi10k/*/exchange work/planes/study/objects/shapenet/*/exchange --tier full --timing work/timing.json --out work/report
 python run.py visualize --dataset thingi10k --root work/thingi --out work/private-figures
 ```
 
-Add extra worker exchange paths after `--inputs`. Visualization needs the private files on the worker owning the first enrolled object. Inspect `coverage.json`, `ledger.csv`, `manifest.csv`, `exclusions.csv`, `runs.csv`, `designs.csv`, `summary.csv`, `paired.csv`, `effects.csv`, `provenance.json` and `figures/`. Empty cells indicate unavailable measurements. Open `findings.md` for the measured tables. Check receipts for failed pairs and the count of complete designs. See [analysis details](methodology.md) before enabling `--infer`.
+Check `coverage.json`, `ledger.csv`, `exclusions.csv` and `findings.md`. Verify one value per dataset against `runs.csv`. Inspect joint surface counts, paired differences and the C/D comparison in `sampler.csv`. See the [report guide](../report/README.md) before considering inference. Do not merge contradictory attempts. For a failed object preserve its logs and receipts, correct the issue, rerun in a clean root and disclose any rerun. Keep a private backup before ending the rental and check for remaining storage charges.

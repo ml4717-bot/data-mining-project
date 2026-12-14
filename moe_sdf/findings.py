@@ -2,7 +2,7 @@
 
 from statistics import median
 
-from .protocol import LABELS, read_json
+from .protocol import KS, LABELS, read_json
 
 
 def _cell(x):
@@ -18,6 +18,31 @@ def _table(lines, headers, values):
     lines.extend([row(headers), row(["---"] * len(headers))])
     lines.extend(row(items) for items in values)
     lines.append("")
+
+
+def sampler_pairs(details, dataset):
+    """Compare C and D on the same designs and seeds at every expert count."""
+    grid = [r for r in details if r["dataset"] == dataset and r["scope"] == "scaling"]
+    if not grid:
+        return []
+    values = {(r["object_id"], r["method"], r["k"]): r["band_mae"] for r in grid}
+    ids = sorted({r["object_id"] for r in grid})
+    rows = []
+    for k in KS:
+        delta = [values[i, "C", k] - values[i, "D", k] for i in ids]
+        rows.append(
+            dict(
+                dataset=dataset,
+                k=k,
+                seeds=grid[0]["seeds"],
+                n=len(delta),
+                median_difference=median(delta),
+                wins=sum(d < 0 for d in delta),
+                ties=sum(d == 0 for d in delta),
+                losses=sum(d > 0 for d in delta),
+            )
+        )
+    return rows
 
 
 def write_findings(dest, coverage, details, summary, paired, timing):
@@ -62,8 +87,18 @@ def write_findings(dest, coverage, details, summary, paired, timing):
                 ["**Exploratory only.** Fewer than five designs have complete matched results.", ""]
             )
         if not rows:
-            lines.extend(["No complete five-method comparison yet.", ""])
+            lines.extend(
+                ["No complete five-method comparison yet. See [available pairs](paired.csv).", ""]
+            )
             continue
+        if coverage["tier"] != "core" and rows[0]["seeds"] == "0":
+            lines.extend(
+                [
+                    "**Incomplete three-seed comparison.** Main and paired results use only seed 0. "
+                    "See complete_triplets in summary.csv for designs with all three seeds, if any.",
+                    "",
+                ]
+            )
         lines.extend(
             [
                 "### Main comparison",
@@ -71,6 +106,9 @@ def write_findings(dest, coverage, details, summary, paired, timing):
                 f"Matched designs **{rows[0]['designs']}**. Seeds **{rows[0]['seeds']}**. "
                 "We average across seeds per design and report medians across designs. "
                 "B through E use 1,024 experts. A has no experts.",
+                "",
+                f"Surface distance uses {rows[0]['joint_surface_designs']} jointly successful designs "
+                "with a surface for every method and matched seed. Missing surfaces still contribute field errors.",
                 "",
             ]
         )
@@ -80,9 +118,9 @@ def write_findings(dest, coverage, details, summary, paired, timing):
                 "Method",
                 "Parameters",
                 "Band MAE",
-                "Near MAE",
-                "Surface distance",
-                "Surface designs",
+                "Near-pool MAE",
+                "Joint surface distance",
+                "Missing surfaces (fits)",
                 "IoU",
                 "Normal cosine",
                 "Train s",
@@ -95,8 +133,8 @@ def write_findings(dest, coverage, details, summary, paired, timing):
                         "params",
                         "band_mae",
                         "near_mae",
-                        "surface_distance",
-                        "surface_designs",
+                        "joint_surface_distance",
+                        "surface_failures",
                         "iou",
                         "normal_cos",
                         "train_s",
@@ -107,11 +145,13 @@ def write_findings(dest, coverage, details, summary, paired, timing):
         )
         lines.extend(
             [
-                "A missing surface leaves the field metrics available. Compare surface distances on common successful designs only. Training times can mix devices across designs.",
+                "Training times can mix devices across designs.",
                 "",
-                "### Paired band errors",
+                "### Paired band and surface errors",
                 "",
-                "Each difference is first minus second within a design. A negative difference favors the first method. C/A is descriptive. A dash indicates an unavailable value.",
+                "Differences are first minus second within each design. Negative favors the first method. "
+                "Each pair uses every design with both fits for the matched seeds. Surface differences require both surfaces for every matched seed. "
+                "Ratios, wins and optional Holm tests refer to band MAE only. We adjust across five comparisons per dataset. A dash means unavailable.",
                 "",
             ]
         )
@@ -119,9 +159,11 @@ def write_findings(dest, coverage, details, summary, paired, timing):
             lines,
             [
                 "Pair",
-                "Designs",
-                "Median difference",
-                "Median ratio",
+                "Band n",
+                "Median band difference",
+                "Median band ratio",
+                "Surface n",
+                "Median surface difference",
                 "Wins",
                 "Ties",
                 "Losses",
@@ -135,6 +177,8 @@ def write_findings(dest, coverage, details, summary, paired, timing):
                         "n",
                         "median_difference",
                         "median_ratio",
+                        "surface_n",
+                        "surface_median_difference",
                         "wins",
                         "ties",
                         "losses",
@@ -145,7 +189,7 @@ def write_findings(dest, coverage, details, summary, paired, timing):
                 if r["dataset"] == ds
             ],
         )
-        lines.extend(["### Anchor placement and approximation", ""])
+        lines.extend(["### Anchor placement and attention fidelity", ""])
         _table(
             lines,
             [
@@ -173,42 +217,21 @@ def write_findings(dest, coverage, details, summary, paired, timing):
         e = next(r for r in rows if r["method"] == "E")
         lines.extend(
             [
-                "E uses the same weights for both forward passes. The prediction gap is the mean absolute difference on the near pool.",
+                "E learns with a fixed random projection. We switch to its exact attention formula at the same learned weights to measure sensitivity to that change. "
+                "The prediction gap is the mean absolute difference on the near pool.",
                 "",
             ]
         )
         _table(
             lines,
-            ["Approximate band MAE", "Exact band MAE", "Prediction gap", "Attention L1"],
+            [
+                "Trained E band MAE",
+                "Exact attention at E weights",
+                "Prediction gap",
+                "Attention L1",
+            ],
             [[e[k] for k in ("band_mae", "exact_band_mae", "output_mae_gap", "attention_l1")]],
         )
-        # A joint-success subset avoids favoring methods that return fewer surfaces.
-        valid = [
-            r
-            for r in details
-            if r["dataset"] == ds and r["scope"] == "main" and r["surface_distance"] is not None
-        ]
-        common = set.intersection(
-            *[{r["object_id"] for r in valid if r["method"] == m} for m in LABELS]
-        )
-        lines.extend([f"### Surface distance on {len(common)} jointly successful designs", ""])
-        if common:
-            _table(
-                lines,
-                list(LABELS),
-                [
-                    [
-                        median(
-                            r["surface_distance"]
-                            for r in valid
-                            if r["method"] == m and r["object_id"] in common
-                        )
-                        for m in LABELS
-                    ]
-                ],
-            )
-        else:
-            lines.extend(["No design has surfaces for all five methods and the matched seeds.", ""])
         lines.extend(
             [
                 f"[Paired errors](figures/{ds}_paired.png) · [Training curves](figures/{ds}_training.png)",
@@ -217,6 +240,13 @@ def write_findings(dest, coverage, details, summary, paired, timing):
         )
         grid = [r for r in summary if r["dataset"] == ds and r["scope"] == "scaling"]
         if grid:
+            if coverage["tier"] == "full" and grid[0]["seeds"] == "0":
+                lines.extend(
+                    [
+                        "**Incomplete scaling sweep.** Expert-count and sampler comparisons use only seed 0.",
+                        "",
+                    ]
+                )
             lines.extend(
                 [
                     "### Expert counts",
@@ -234,6 +264,25 @@ def write_findings(dest, coverage, details, summary, paired, timing):
                 ],
             )
             lines.extend([f"[Scaling curves](figures/{ds}_scaling.png)", ""])
+            lines.extend(
+                [
+                    "### Farthest point sampling versus random anchors",
+                    "",
+                    "We compare C with D on the scaling subset. Negative paired band differences favor C.",
+                    "",
+                ]
+            )
+            _table(
+                lines,
+                ["Experts", "Designs", "Seeds", "Median C minus D", "Wins", "Ties", "Losses"],
+                [
+                    [
+                        r[k]
+                        for k in ("k", "n", "seeds", "median_difference", "wins", "ties", "losses")
+                    ]
+                    for r in sampler_pairs(details, ds)
+                ],
+            )
     if timing:
         t = read_json(dest / "figures" / "timing.json")
         lines.extend(

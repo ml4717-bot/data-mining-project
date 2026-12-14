@@ -3,8 +3,8 @@
 Expert j predicts n_j·(x - p_j) + u_j·h(x) + c_j. Pool rows
 v_j = [u_j, n_j, c_j - n_j·p_j] before taking the dot with [h(x), x, 1].
 B uses softmax(q·k_j / tau). C and D subtract ||x-p_j||²/(2 sigma_j²)
-from these logits. E approximates logits q·k_j/tau - alpha²||x-p_j||²/2 + b_j
-using positive features and a normalized table of pooled rows.
+from these logits. E trains through fixed positive features and a normalized
+table of pooled rows. Its exact reference uses q·k_j/tau - alpha²||x-p_j||²/2 + b_j.
 """
 
 from __future__ import annotations

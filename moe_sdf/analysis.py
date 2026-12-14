@@ -12,7 +12,7 @@ from scipy.stats import rankdata
 
 from .protocol import KS, METHODS, LABELS, jobs, TIERS, write_json, read_json, code_hash
 from .worker import collect
-from .findings import write_findings
+from .findings import sampler_pairs, write_findings
 
 PAIRS = ("BA", "CB", "CD", "EC", "CA")
 METRICS = (
@@ -114,7 +114,15 @@ def enrollment(dataset, manifests, tier):
 
 
 def summarize(
-    dataset, ids, records, infer=False, infer_reduced=False, *, requested=None, tier=None
+    dataset,
+    ids,
+    records,
+    infer=False,
+    infer_reduced=False,
+    *,
+    requested=None,
+    tier=None,
+    effects=None,
 ):
     good = {
         (r["object_id"], r["method"], r["k"], r["seed"]): r for r in records if r["status"] == "ok"
@@ -164,6 +172,10 @@ def summarize(
     if seeds != triple:
         describe("complete_triplets", covered([1024], triple), [1024], triple)
     describe("scaling", grid, KS, all_k_seeds)
+    # Use one common subset for surface metrics in the five-method table.
+    incomplete = {
+        d["object_id"] for d in details if d["scope"] == "main" and d["surface_distance"] is None
+    }
     summary = []
     for scope, m, k in sorted({(d["scope"], d["method"], d["k"]) for d in details}):
         group = [d for d in details if (d["scope"], d["method"], d["k"]) == (scope, m, k)]
@@ -181,29 +193,58 @@ def summarize(
         for metric in METRICS + ("utilization_fraction",):
             vals = [d[metric] for d in group if d.get(metric) is not None]
             result[metric] = median(vals) if vals else None
+        if scope == "main":
+            joint = [d for d in group if d["object_id"] not in incomplete]
+            result["joint_surface_designs"] = len(joint)
+            result["joint_surface_distance"] = (
+                median(d["surface_distance"] for d in joint) if joint else None
+            )
         summary.append(result)
     contrasts = []
     log_ratios = []
     for a, b in PAIRS:
-        matched = main
-        available = sum(all(get(i, m, 1024, s) for s in seeds for m in (a, b)) for i in ids)
+        matched = [i for i in ids if all(get(i, m, 1024, s) for s in seeds for m in (a, b))]
+        surfaces = [
+            i
+            for i in matched
+            if all(
+                get(i, m, 1024, s).get("surface_distance") is not None
+                for s in seeds
+                for m in (a, b)
+            )
+        ]
 
-        def errors(m):
-            return np.array([mean(get(i, m, 1024, s)["band_mae"] for s in seeds) for i in matched])
+        def errors(m, group, metric):
+            return np.array([mean(get(i, m, 1024, s)[metric] for s in seeds) for i in group])
 
-        left, right = errors(a), errors(b)
+        left, right = [errors(m, matched, "band_mae") for m in (a, b)]
         delta = left - right
+        surface = errors(a, surfaces, "surface_distance") - errors(b, surfaces, "surface_distance")
         ratios = np.log(left / right) if len(delta) and min(left) > 0 and min(right) > 0 else None
         log_ratios.append(ratios)
+        if effects is not None:
+            for index, i in enumerate(matched):
+                others = np.delete(delta, index)
+                effects.append(
+                    dict(
+                        dataset=dataset,
+                        pair=f"{a}/{b}",
+                        object_id=i,
+                        difference=delta[index],
+                        median_without_design=median(others) if len(others) else None,
+                    )
+                )
         contrasts.append(
             dict(
                 dataset=dataset,
                 pair=f"{a}/{b}",
                 seeds=",".join(map(str, seeds)),
                 n=len(delta),
-                available_pairs=available,
-                missing_pairs=len(ids) - available,
-                excluded_from_main=len(ids) - len(delta),
+                available_pairs=len(matched),
+                missing_pairs=len(ids) - len(matched),
+                excluded_from_main=len(ids) - len(main),
+                surface_n=len(surfaces),
+                surface_median_difference=median(surface) if len(surface) else None,
                 wins=int((delta < 0).sum()),
                 ties=int((delta == 0).sum()),
                 losses=int((delta > 0).sum()),
@@ -226,16 +267,15 @@ def summarize(
         seeds != triple and (tier not in (None, "core") or any(r["stage"] >= 2 for r in records))
     ):
         decision = "incomplete_main_comparison"
-    elif any(r is None or not 8 <= np.count_nonzero(r) <= 10 for r in log_ratios[:4]):
+    elif any(r is None or not 8 <= np.count_nonzero(r) <= 10 for r in log_ratios):
         decision = "need_positive_errors_and_eight_nonzero_differences"
     else:
         decision = "exact_signed_rank_holm"
-        pv = [exact_test(r) for r in log_ratios[:4]]
+        pv = [exact_test(r) for r in log_ratios]
         for row, p, adj in zip(contrasts, pv, holm(pv)):
             row.update(p_exact=p, p_holm=adj)
-    for row in contrasts[:4]:
+    for row in contrasts:
         row["inference"] = decision
-    contrasts[-1]["inference"] = "descriptive_only"
     return details, summary, contrasts
 
 
@@ -256,18 +296,18 @@ def save(fig, path, quick):
     _plot().close(fig)
 
 
-def plots(dest, ds, details, summary, records, quick):
+def plots(dest, ds, details, summary, records, quick, effects):
     plt = _plot()
     colors = ["#314269", "#557ab9", "#00806c", "#c58437", "#994a8c"]
     main = [d for d in details if d["scope"] == "main"]
     if main:
         ids = list(dict.fromkeys(d["object_id"] for d in main))
-        errors = {(d["object_id"], d["method"]): d["band_mae"] for d in main}
         fig, ax = plt.subplots(figsize=(8, 4))
         for j, (a, b) in enumerate(PAIRS):
+            differences = [e["difference"] for e in effects if e["pair"] == f"{a}/{b}"]
             ax.scatter(
-                [j] * len(ids),
-                [errors[i, a] - errors[i, b] for i in ids],
+                [j] * len(differences),
+                differences,
                 color=colors[j],
                 alpha=0.7,
             )
@@ -275,7 +315,7 @@ def plots(dest, ds, details, summary, records, quick):
         ax.set_xticks(range(5), [f"{a}/{b}" for a, b in PAIRS])
         ax.set(
             ylabel="Band MAE difference (first minus second)",
-            title=f"{ds} · matched designs · seeds {main[0]['seeds']}",
+            title=f"{ds} · pairwise matched designs · seeds {main[0]['seeds']}",
         )
         save(fig, dest / f"{ds}_paired.png", quick)
         fig, axes = plt.subplots(1, 2, figsize=(10, 4))
@@ -327,7 +367,8 @@ def timing_figure(dest, path, quick):
         sizes not in valid_sizes
         or stats.get("m") != 256
         or stats["repeats"] < (3 if quick else 20)
-        or not 1 <= stats["batch"] <= 1024
+        or not 1 <= stats["batch"] <= 16384
+        or stats["batch"] * max(sizes) > 16384 * 1024
         or len(stats["rows"]) != 3 * len(sizes)
     ):
         raise ValueError("Unexpected timing protocol")
@@ -401,21 +442,30 @@ def report(paths, dest, tier, quick=False, timing=None, infer=False, infer_reduc
     dest.mkdir(exist_ok=True, parents=True)
     figures = dest / "figures"
     figures.mkdir(exist_ok=True)
-    details, summary, paired, ledger = [], [], [], []
+    details, summary, paired, ledger, effects = [], [], [], [], []
     enrollment_stats, exclusions = {}, []
     for ds in sorted({e["dataset"] for e in objects}):
         ids = [e["object_id"] for e in objects if e["dataset"] == ds]
         rr = [r for r in records if r["dataset"] == ds]
         stats, rejected = enrollment(ds, manifests, tier)
+        ds_effects = []
         detail, medians, contrasts = summarize(
-            ds, ids, rr, infer, infer_reduced, requested=stats["requested_slots"], tier=tier
+            ds,
+            ids,
+            rr,
+            infer,
+            infer_reduced,
+            requested=stats["requested_slots"],
+            tier=tier,
+            effects=ds_effects,
         )
         enrollment_stats[ds] = dict(**stats, inference=contrasts[0]["inference"])
         exclusions.extend(rejected)
         details += detail
         summary += medians
         paired += contrasts
-        plots(figures, ds, detail, medians, rr, quick)
+        effects += ds_effects
+        plots(figures, ds, detail, medians, rr, quick, ds_effects)
         found = {(r["object_id"], r["method"], r["k"], r["seed"]): r for r in rr}
         for i, j in product(ids, jobs(tier)):
             r = found.get((i, j["method"], j["k"], j["seed"]), {})
@@ -453,26 +503,11 @@ def report(paths, dest, tier, quick=False, timing=None, infer=False, infer_reduc
     table(dest / "designs.csv", details)
     table(dest / "summary.csv", summary)
     table(dest / "paired.csv", paired)
-    effects = []
-    for ds in sorted({e["dataset"] for e in objects}):
-        matched = {
-            (d["object_id"], d["method"]): d["band_mae"]
-            for d in details
-            if d["scope"] == "main" and d["dataset"] == ds
-        }
-        for a, b in PAIRS:
-            delta = {i: v - matched[i, b] for (i, m), v in matched.items() if m == a}
-            for i, value in delta.items():
-                others = [x for j, x in delta.items() if j != i]
-                effects.append(
-                    dict(
-                        dataset=ds,
-                        pair=f"{a}/{b}",
-                        object_id=i,
-                        difference=value,
-                        median_without_design=median(others) if others else None,
-                    )
-                )
+    table(
+        dest / "sampler.csv",
+        [row for ds in enrollment_stats for row in sampler_pairs(details, ds)],
+        fields=["dataset", "k", "seeds", "n", "median_difference", "wins", "ties", "losses"],
+    )
     table(dest / "effects.csv", effects)
     write_json(dest / "provenance.json", manifests)
     if timing:

@@ -214,6 +214,10 @@ def _check_shards(infos, rows):
             raise ValueError("Only a first-object core pilot can transition to multiple shards")
 
 
+def object_folder(folder, entry):
+    return folder / "objects" / entry["dataset"] / entry["object_id"]
+
+
 def run(
     root,
     entries,
@@ -225,6 +229,7 @@ def run(
     minutes=None,
     preview=False,
     pilot=False,
+    isolated=False,
 ):
     cfg = settings(quick)
     check_manifest(entries)
@@ -263,6 +268,12 @@ def run(
     platform = train.hardware(device)
     parity = fixture.check(device)
     out = root / cfg["mode"]
+    if isolated:
+        if shard_spec(shard)[1] != len(entries) or (out / "exchange").exists():
+            raise ValueError("Use one shard per object and a separate root for shared results")
+        out = object_folder(out, todo[0][0])
+    elif (out / "objects").exists():
+        raise ValueError("This root uses --by-object. Keep the original layout.")
     result_dir = out / "exchange"
     dataset = entries[0]["dataset"]
     public = [

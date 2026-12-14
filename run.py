@@ -49,6 +49,11 @@ def parser():
             )
         if name == "run":
             a.add_argument(
+                "--by-object",
+                action="store_true",
+                help="Separate output folders. Continue with the next object after a recorded failure.",
+            )
+            a.add_argument(
                 "--pilot",
                 action="store_true",
                 help="Only the first core object on this worker, including on restart",
@@ -84,6 +89,58 @@ def parser():
                 help="Allow inference on a predeclared cohort of 8 or 9 designs with --infer",
             )
     return p
+
+
+def run_objects(a, entries, device, start):
+    """Assign slots to GPUs independently of the permanent per-object partitions."""
+    from moe_sdf.worker import run
+
+    if a.max_jobs or a.preview:
+        raise ValueError(
+            "Use --pilot or --minutes with --by-object, without --max-jobs or --preview"
+        )
+    if a.pilot and a.tier != "core":
+        raise ValueError("Use --pilot with core only")
+    index, workers = protocol.shard_spec(a.shard)
+    count = len(entries)
+    if workers > count:
+        raise ValueError("Need at least one object per worker")
+    results = {}
+    status = "complete"
+    for slot in range(index, count, workers):
+        remaining = None
+        if a.minutes:
+            remaining = a.minutes - (time.perf_counter() - start) / 60
+            if remaining <= 0:
+                return dict(
+                    status="failed" if status == "failed" else "incomplete",
+                    stop_reason="minutes",
+                    objects=results,
+                )
+        obj = entries[slot]["object_id"]
+        result = run(
+            a.root,
+            entries,
+            a.tier,
+            device,
+            quick=a.quick,
+            shard=f"{slot}/{count}",
+            minutes=remaining,
+            isolated=True,
+        )
+        results[obj] = result
+        if result["status"] == "failed":
+            status = "failed"
+            print(f"Failed object {obj}: {result['stop_reason']}", file=sys.stderr, flush=True)
+        elif result["status"] == "incomplete":
+            return dict(
+                status="failed" if status == "failed" else "incomplete",
+                stop_reason=result["stop_reason"],
+                objects=results,
+            )
+        if a.pilot:
+            break
+    return dict(status=status, objects=results)
 
 
 def main(args):
@@ -122,6 +179,9 @@ def main(args):
     if a.dataset == "demo" and limit > 2:
         raise ValueError("Demo offers torus and sheet only")
     start = time.perf_counter()
+    if a.command == "run" and a.by_object:
+        if not (a.root / "manifests" / (a.dataset + ".json")).is_file():
+            raise ValueError("Run prepare and review the manifest before using --by-object")
     entries = enroll(a.root, a.dataset, limit, a.archive)
     if a.command == "prepare":
         return dict(
@@ -134,6 +194,8 @@ def main(args):
         from moe_sdf.visuals import render
 
         return render(a.root, entries[0], a.quick, a.out)
+    if a.by_object:
+        return run_objects(a, entries, device, start)
     remaining = None
     if a.minutes:
         remaining = a.minutes - (time.perf_counter() - start) / 60

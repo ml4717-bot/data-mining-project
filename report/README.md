@@ -6,20 +6,20 @@ The report command produces `findings.md` with measured tables and links to the 
 
 | Question | Comparison | Evidence |
 |---|---|---|
-| Does a mixture improve representation? | B versus A, with C versus A as a descriptive comparison | Main table, paired differences and parameter counts |
+| Does a mixture improve representation? | B versus A and C versus A at the matched parameter budget | Main table, paired differences and parameter counts |
 | Does a distance penalty help? | C versus B | Same initial keys and surface points, paired band MAE |
 | Does spreading anchors over the surface help? | C versus D | Band MAE, nearest-anchor distance and effective expert count at initialization and after training |
-| What does caching cost? | E versus C as complete models, then E versus its own exact attention at fixed weights | Setup and warm latency, prediction gap, attention L1 and both E band errors |
+| How fast and how faithful is the learned feature gate? | E versus C as complete models, then E versus its own exact attention at fixed weights | Setup and warm latency, prediction gap, attention L1 and both E band errors |
 | How does K change the result? | B through E across K, with A as a common reference | Scaling plots on matched designs and seeds, including smaller parameter counts at lower K |
 
 ## Evidence checks
 
 1. Start with `coverage.json`. Identify datasets actually present, requested and enrolled objects, reserves, missing fits, failures and absent surfaces. Cross-check `manifest.csv` and `exclusions.csv`. An unavailable dataset needs an explicit explanation.
 2. Use `runs.csv` to verify a value in `designs.csv` for each dataset. Average the same seeds within a design. Compare the median across designs with `summary.csv`. Keep the distinction between a median of paired differences and a difference of medians.
-3. Check `paired.csv` for matched counts and wins, ties and losses. Look for a change of sign after dropping each design in `effects.csv`. Avoid claims of significance unless the analysis assumptions hold and the adjusted result supports them.
+3. Show paired band error and paired surface distance together from `paired.csv`, including the two sample sizes and missing surfaces. Use the joint surface column of `summary.csv` in the main table. Use `sampler.csv` for the per-K comparison. Look for a change of sign after dropping each design in `effects.csv`. Avoid claims of significance unless the analysis assumptions hold and the adjusted result supports them.
 4. Use `findings.md` for common-surface results. Inspect seed ranges, throughput and exclusions. Preserve a missing surface as a separate outcome. Include the checkpoint plots to show whether the fixed budget appears sufficient.
 5. For timing, record hardware, batch, feature count, warmups, repetitions and spread from `figures/timing.json`. If the median warm saving per batch is positive, divide setup time by that saving and round up to estimate the number of batches needed to pay for the cache. Include both the saving and setup cost.
-6. Use the first enrolled object's matched views and point selections where distribution is permitted. Identify each object's geometry route. Label all figures with dataset, units, sample count and seeds.
+6. Use the first enrolled object's matched views and point selections where distribution is permitted. Identify each object's geometry route. Report sensitivity to repair, including a descriptive comparison with and without Thingi10K design file 1619332. During input checks its internal faces motivated restricting the forward displacement test to visible surfaces before any benchmark fitting. Keep the object in the primary analysis if it passes the shared rule. Label all figures with dataset, units, sample count and seeds.
 
 ## Suggested order
 

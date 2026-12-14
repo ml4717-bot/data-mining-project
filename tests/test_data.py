@@ -108,6 +108,13 @@ class TestData(unittest.TestCase):
         again = data.build(entry, self.root, quick=True)
         self.assertEqual(first["reference_hash"], entry["reference_hash"])
         self.assertEqual(first["split_hash"], again["split_hash"])
+        # The outer radius is normalized to 0.9 before sampling the faceted torus.
+        scale = 0.9 / (0.62 + 0.2)
+        for prefix in ("train", "test_near", "test_unif"):
+            x, y = first[prefix + "_x"], first[prefix + "_y"]
+            radius = np.hypot(x[:, 0], x[:, 1])
+            distance = np.hypot(radius - 0.62 * scale, x[:, 2]) - 0.2 * scale
+            np.testing.assert_allclose(y, distance, atol=0.003)
         points = np.vstack(
             [first[k] for k in ("train_x", "test_near_x", "test_unif_x", "test_surf_x", "surf_x")]
         )
