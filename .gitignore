@@ -22,3 +22,7 @@ checkpoints/
 *.npy
 results/*
 !results/public/
+!results/study/
+results/study/*
+!results/study/*.csv
+!results/study/timing*.json

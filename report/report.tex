@@ -1,0 +1,252 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[letterpaper,left=0.93in,right=0.93in,top=0.91in,bottom=0.89in,headheight=16pt,headsep=17pt,footskip=27pt]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx,xcolor,fancyhdr,hyperref}
+\definecolor{ink}{HTML}{152F43}
+\definecolor{sea}{HTML}{006B65}
+\definecolor{slate}{HTML}{496479}
+\definecolor{rulegray}{HTML}{BCCCD3}
+\hypersetup{colorlinks=true,urlcolor=sea,linkcolor=sea,pdftitle={When do local experts improve signed distance fields?},pdfauthor={Philip Henriquez, Martin Lozano, Willard Anderson}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.3pt}
+\setlength{\emergencystretch}{1.4em}
+\renewcommand{\arraystretch}{1.14}
+\renewcommand{\headrulewidth}{0.35pt}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\color{slate}\sffamily\small Columbia University \quad / \quad Data Mining}
+\fancyhead[R]{\color{slate}\sffamily\small Fall 2026 \quad / \quad Project 2}
+\fancyfoot[L]{\color{slate}\sffamily\footnotesize Henriquez \quad Lozano \quad Anderson}
+\fancyfoot[R]{\color{slate}\sffamily\footnotesize Mixture-of-experts SDFs \quad / \quad \thepage}
+\newcommand{\topic}[2]{{\sffamily\bfseries\color{sea}\small #1\par}\vspace{1pt}{\sffamily\bfseries\color{ink}\LARGE #2\par}\vspace{2pt}}
+\newcommand{\sub}[1]{\par\vspace{4pt}{\sffamily\bfseries\color{ink}\large #1\par}\nopagebreak}
+\newcommand{\captionline}[2]{\par{\small\color{slate}\textbf{#1.} #2\par}}
+\newcommand{\pic}[2]{\par{\centering\includegraphics[width=#1\linewidth]{figures/#2.png}\par}}
+\newcommand{\file}[2]{\href{https://github.com/ml4717-bot/data-mining-project/blob/sdf-study/#1}{\textsf{#2}}}
+\newcommand{\py}[3]{\file{moe_sdf/#1.py\#L#2}{#3}}
+\newcommand{\code}[1]{\vfill\noindent{\color{rulegray}\rule{\linewidth}{.4pt}}\par\vspace{-2pt}{\small\sffamily\textcolor{slate}{Code}\quad #1\par}}
+\newcommand{\rowname}[2]{\textbf{#1} \quad {\small\texttt{#2}}}
+\newcommand{\mae}{\mathrm{MAE}}
+\newcommand{\ahead}[1]{{\color{sea}\textbf{#1}}}
+\begin{document}
+\color{ink}
+{\sffamily\bfseries\fontsize{24}{27}\selectfont When do local experts improve\\signed distance fields?\par}
+{\sffamily\large\color{slate} Spatial attention, surface sampling and the cost of a query\par}
+\sub{Team contributions}
+\rowname{Philip Henriquez}{peh2125} \enspace \textit{Implementation and experiments.}
+Philip and Martin wrote the core code together. Philip extended it to compare four expert counts across three seeds, standardized the evaluation, coordinated the RunPod runs and checked the saved results. Philip also outlined the report.
+
+\rowname{Martin Lozano}{ml4717} \enspace \textit{Model implementation.}
+Martin built the core SDF and mixture models, surface sampling routines, training and evaluation code, and the Colab workflow. He worked with Philip on the experimental design.
+
+\rowname{Willard Anderson}{wta2105} \enspace \textit{Report writing.}
+Willard is responsible for developing the outline into the written report, explaining the methods, and connecting the numerical results and figures to the project questions.
+
+\sub{Abstract}
+We fit signed distance fields to ten ShapeNet airplanes and ten Thingi10K designs. On every object, the ordinary neural network outperformed a mixture using plain softmax attention. Giving each expert a learned distance penalty reversed the result. At 1,024 experts, the spatial mixture with farthest point sampling reduced median paired near-surface error by 42.9\% on ShapeNet and 42.7\% on Thingi10K. It improved surface distance on 19 of 20 objects. A cached linear variant answered batches of 1,024 queries in roughly 0.63 ms across a wide range of expert counts, but more than doubled the spatial mixture's field error at the main setting. The study comprises 1,020 fits. Our comparisons concern new query locations on the fitted objects.
+
+\sub{1 \quad The question}
+A plane tangent to the top of an airplane wing gives a useful estimate of distance just above it. The same plane can give a poor estimate near the fuselage or on the underside of the wing. If a network combines many such estimates, how should it decide which ones to trust?
+
+We test whether attention learns this locality on its own, whether spreading the experts over the surface helps, and how much accuracy we retain when we cache the information needed for repeated queries. These are the central questions of Problem 2 [1].
+
+\code{\href{https://github.com/ml4717-bot/data-mining-project/tree/sdf-study}{Project repository}\quad $\cdot$ \quad\file{experiments.ipynb}{Notebook}\quad $\cdot$ \quad\py{protocol}{67}{Experiment schedule}}
+\newpage
+
+\topic{2 \quad MODEL}{From a tangent plane to a signed distance}
+For a surface $S$, the signed distance $d_S(x)$ is negative inside the object, positive outside and zero on $S$. We recover a mesh by extracting the zero level set. The ordinary model \textbf{A} learns $f_A(x)$ with a single multilayer perceptron, following the neural implicit representation approach of DeepSDF [2]. We fit a separate function for each object.
+
+\pic{.88}{geometry}
+\captionline{Figure 1}{A schematic cross-section. The orange segment measures distance to a tangent plane. On the right, thicker lines give nearby surface anchors more weight. The actual weights also depend on learned features.}
+\sub{2.1 \quad Local predictions}
+At anchor $p_j$ with outward normal $n_j$, the tangent estimate is $n_j^\top(x-p_j)$. We let a shared network produce $h(x)\in\mathbb R^{128}$. A separate linear head for each expert supplies a learned correction. In the notation of the assignment [1, Eqs.~1--3],
+\begin{equation}
+ f(x)=\sum_{j=1}^K a_j(x)\left[n_j^\top(x-p_j)+u_j^\top h(x)+c_j\right].
+\end{equation}
+We initialize $u_j$ and $c_j$ to zero. The mixture starts with geometric estimates and learns how to correct them. Sharing the trunk makes it possible to use 1,024 experts with a parameter count close to that of A.
+
+\sub{2.2 \quad How attention selects an expert}
+A small query network maps $x$ to $q(x)\in\mathbb R^{32}$. Each anchor has a learned key $k_j$. We normalize over the $K$ available keys, with trainable temperature $\tau>0$.
+\begin{align}
+ a_j(x)&=\frac{\exp(\ell_j(x))}{\sum_{i=1}^K \exp(\ell_i(x))}, &
+ \ell_j^B(x)&=q(x)^\top k_j/\tau,\\
+ \ell_j^{C,D}(x)&=\ell_j^B(x)-\frac{\lVert x-p_j\rVert^2}{2\sigma_j^2}.
+\end{align}
+Model \textbf{B} uses the query and key alone. Models \textbf{C} and \textbf{D} learn a positive width $\sigma_j$ for each expert. Holding the learned score fixed, moving one width away from the anchor multiplies its unnormalized weight by $e^{-1/2}$. C and D differ in anchor selection. Section 6 develops the cached alternative, \textbf{E}.
+
+\code{\py{models}{36}{Ordinary SDF}\quad $\cdot$ \quad\py{models}{69}{Mixture parameters}\quad $\cdot$ \quad\py{models}{97}{Attention weights}\quad $\cdot$ \quad\py{models}{155}{Prediction}}
+\newpage
+
+\topic{3 \quad EXPERIMENTS}{A matched comparison on twenty objects}
+\sub{3.1 \quad Reference geometry and samples}
+We selected ten ShapeNetCore airplanes from category 02691156 [3] and ten Thingi10K meshes from distinct parent designs [4]. Each mesh is centered on its bounding box and scaled to a maximum radius of 0.9. Six Thingi10K meshes retained their original geometry. For the other four and all ten airplanes, we constructed a one-cell shell on a $256^3$ grid, filled enclosed space and extracted a reference surface. This can bridge gaps or fill cavities. All methods share the same prepared reference and test coordinates for a given object.
+
+We sample 400,000 points near the surface by adding Gaussian noise to area-uniform surface points, split evenly between standard deviations 0.015 and 0.05. A further 100,000 training points are uniform in $[-1,1]^3$. Separate streams generate 100,000 near and 100,000 uniform test points.
+
+\sub{3.2 \quad What changes between fits}
+{\small\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llllr@{}}
+\toprule
+Model & Weighting & Anchor selection & Experts & Parameters\\
+\midrule
+A & Single network & None & 0 & 413,803\\
+B & Softmax & Farthest point & 1,024 & 414,177\\
+C & Spatial softmax & Farthest point & 1,024 & 415,201\\
+D & Spatial softmax & Area-uniform & 1,024 & 415,201\\
+E & Spatial linear & Farthest point & 1,024 & 415,202\\
+\bottomrule
+\end{tabular*}}
+\captionline{Table 1}{Main comparison. The largest parameter difference relative to A is 0.34\%. Anchor locations and normals are fixed buffers.}
+For each object and seed, we train A once and fit B--E at $K=128,256,512,1024$. Three seeds give $20\times3\times(1+4\times4)=1{,}020$ fits. Of these, 300 form the main comparison in Table 1. The other 720 measure the effect of smaller mixtures.
+
+We run 6,000 Adam updates with batches of 16,384 and cosine learning-rate decay from $10^{-3}$ to $10^{-5}$. We clip the target to $\pm0.1$ and minimize absolute error. When a saturated target and its prediction both lie beyond the same cutoff, the loss is zero. The last iterate determines the reported score.
+
+\sub{3.3 \quad Compute}
+We distributed the fits across seven NVIDIA RTX 4090 GPUs on RunPod. A conservative single-Mac scheduling estimate exceeds three days with contingency (Appendix A). The saved runs total 7.13 GPU-hours of training and 7.71 GPU-hours including per-fit overhead. Several fits ran concurrently, so these totals exceed elapsed wall time.
+
+\code{\py{data}{208}{Object selection}\quad $\cdot$ \quad\py{data}{271}{Sample pools}\quad $\cdot$ \quad\py{train}{59}{Loss and training}\quad $\cdot$ \quad\py{protocol}{52}{Configuration}}
+\newpage
+
+\topic{4 \quad RESULTS}{Distance weighting reverses the comparison}
+Our primary metric is mean absolute error on held-out near-surface queries whose true signed distance satisfies $|d_S(x)|\leq 0.1$. To measure geometry, we extract a $256^3$ zero surface. We average two directed mean point-to-triangle distances, using 30,000 area-uniform samples from each surface. Both errors are in normalized distance units.
+
+{\small\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+&\multicolumn{3}{c}{ShapeNet airplanes}&\multicolumn{3}{c}{Thingi10K designs}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Model & Band MAE & Surface & Train (s) & Band MAE & Surface & Train (s)\\
+\midrule
+A & 248.7 & 223.5 & 19.6 & 235.4 & 204.5 & 18.6\\
+B & 371.2 & 272.8 & 26.0 & 439.1 & 385.5 & 25.3\\
+\textbf{C} & \ahead{142.9} & \ahead{171.9} & 32.9 & \ahead{134.8} & \ahead{146.1} & 33.1\\
+D & 154.0 & 177.0 & 34.4 & 144.1 & 151.9 & 33.5\\
+E & 315.5 & 253.6 & 28.9 & 307.7 & 252.3 & 29.8\\
+\bottomrule
+\end{tabular*}}
+\captionline{Table 2}{Median across ten objects per dataset after averaging three seeds per object. Both error columns are multiplied by $10^6$. Lower is better. The mixtures use 1,024 experts.}
+
+\pic{.93}{paired}
+\captionline{Figure 2}{Each dot is one object's seed-averaged band error divided by A's error on that object. Diamonds show medians. Values to the left of the dashed line beat A. Vertical offsets separate overlapping points.}
+
+\sub{4.1 \quad What the matched pairs show}
+Plain softmax B lost to A on all 20 objects. With the same anchor locations, C beat B on all 20. The median reduction relative to B was 61.7\% on ShapeNet and 67.4\% on Thingi10K. Against A, C won each of the 60 matched object-and-seed comparisons. The median of the per-object reductions was 42.9\% and 42.7\%, respectively.
+
+C also improved surface distance on all ten airplanes and nine Thingi10K objects. The trade-off was longer training. C took about 33 seconds per fit at the median, compared with 19--20 seconds for A. The B--C comparison supports a role for locality. It cannot isolate the effect of the tangent term, which both methods use.
+
+\code{\py{metrics}{45}{Band MAE}\quad $\cdot$ \quad\py{metrics}{125}{Surface distance}\quad $\cdot$ \quad\py{analysis}{116}{Paired analysis}\quad $\cdot$ \quad\file{results/study/runs.csv}{Run table}}
+\newpage
+\topic{5 \quad SAMPLING AND SCALE}{Where should the experts go?}
+For farthest point sampling (FPS), we draw 200,000 candidates in proportion to triangle area and choose one at random. We track each candidate's distance to its closest anchor. At each step we add the farthest candidate and update those distances until we have $K$ anchors.
+
+C uses this ordering. D draws independent area-uniform locations directly on the mesh. For both models, we initialize the spatial widths at the same value for each object and $K$, using the median four-neighbor spacing from seed-0 FPS. We then learn each width. The comparison is conditional on that common initialization.
+
+{\small\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{Nearest anchor distance}&\multicolumn{2}{c}{Effective experts}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Dataset & C (FPS)&D (random)&C (FPS)&D (random)\\
+\midrule
+ShapeNet & 0.01691 & 0.02123 & 895 & 815\\
+Thingi10K & 0.02178 & 0.02715 & 736 & 636\\
+\bottomrule
+\end{tabular*}}
+\captionline{Table 3}{At $K=1{,}024$, FPS reduced average distance to the closest anchor by about one fifth. Effective count is $\exp(-\sum_j r_j\log r_j)$, where $r_j$ is average attention mass over 4,096 queries. It measures aggregate use across queries.}
+
+At the main setting, C reduced median paired band error relative to D by 7.4\% on ShapeNet and 5.6\% on Thingi10K. C won all ten design averages per dataset and 29 of 30 seed comparisons in each. Across the four budgets, FPS won 40 of 40 airplane comparisons and 35 of 40 Thingi10K comparisons. These comparisons reuse the same objects.
+
+\pic{.89}{scaling}
+\captionline{Figure 3}{Median band error by expert count, averaged over three seeds within each object. The dashed line is the same baseline at each budget. The vertical axis begins at 100.}
+
+Going from 512 to 1,024 experts reduced C's median error by another 13.2\% and 11.2\% in the two datasets. Median training time increased by 54\% and 60\%. The larger model has 415,201 parameters versus 332,257, so this sweep varies both capacity and coverage.
+
+\code{\py{sampling}{13}{FPS}\quad $\cdot$ \quad\py{sampling}{34}{Random anchors}\quad $\cdot$ \quad\py{sampling}{73}{Width calibration}\quad $\cdot$ \quad\py{metrics}{67}{Utilization}}
+\newpage
+\topic{6 \quad LINEAR ATTENTION}{What can we compute before a query arrives?}
+Direct attention scores all $K$ keys for each point. Following the feature-map approach from the Performers lecture [5,6], we write each estimate as the dot product of two vectors.
+\[
+v_j=[u_j,n_j,c_j-n_j^\top p_j],\qquad g(x)=[h(x),x,1].
+\]
+Their dot product recovers the full corrected tangent estimate in Eq.~(1). Model E uses a shared inverse width $\alpha$ and learned biases $b_j$. Its exact comparison gate has logits $q^\top k_j/\tau-\alpha^2\|x-p_j\|^2/2+b_j$. For the feature gate set
+\[
+ z=[q/\sqrt{\tau},\alpha x],\quad w_j=[k_j/\sqrt{\tau},\alpha p_j],
+ \qquad \psi_j=e^{b_j-\alpha^2\|p_j\|^2/2}\phi(w_j).
+\]
+The positive features satisfy $\phi(z)^\top\phi(w)\approx\exp(z^\top w)$. Each feature is proportional to $\exp(r_i^\top z-\|z\|^2/2)$ for a fixed random direction $r_i$. Terms common to every key cancel during normalization. After fitting we cache two sums.
+\begin{equation}
+ T=\sum_j \psi_j v_j^\top,\qquad s=\sum_j\psi_j,\qquad
+ f_E(x)=\frac{\phi(z)^\top T\,g(x)}{\phi(z)^\top s}.
+\end{equation}
+With $m=256$ features and $d=132$ value coordinates, setup costs $O(Kmd)$. A warm query costs $O(md)$ plus the networks, independent of $K$. Training still updates expert parameters and the sums.
+
+\pic{.92}{timing}
+\captionline{Figure 4}{Synthetic RTX 4090 benchmark with 1,024 queries per batch. Lines show medians from 20 synchronized repetitions after five warmups. Shading spans the interquartile range. The two largest budgets were timed only.}
+
+At 1,024 experts, a warm batch took 0.629 ms for E and 0.800 ms for C. E's 0.677 ms setup cost is recovered in about four batches. With 16,384 queries per batch at the same $K$, E took 0.734 ms versus 2.079 ms for C. These measurements use synthetic anchors and untrained networks. They isolate the query computation.
+
+\code{\py{models}{110}{Feature map}\quad $\cdot$ \quad\py{models}{123}{Cache}\quad $\cdot$ \quad\py{models}{155}{Query}\quad $\cdot$ \quad\py{benchmark}{38}{Timing sweep}}
+\newpage
+\topic{7 \quad GEOMETRY}{What a field error can miss}
+Figure 5 shows the distance from each visible point on the reference to its closest reconstructed triangle. C reduced the error on broad faces. Edges remain difficult.
+
+\pic{.88}{errors}
+\captionline{Figure 5}{Thingi10K file 736124, seed 0. The same camera and distance scale apply to all three fits. Colors show one directed distance on the visible reference, with values above 0.001 saturated. Table 2 measures both directions across the full surface.}
+
+\sub{7.1 \quad A small piece far from the object}
+On Thingi10K file 82326, C's band error was lower than A's for all three seeds. Yet C's average surface distance was 0.000514, compared with 0.000336 for A. The seed-2 reconstruction contained a detached 142-vertex component near $z=-1$. The main object lies close to $z=0$. Most near-surface test points never encounter that piece.
+
+\pic{.78}{island}
+\captionline{Figure 6}{Side projections of C's predictions at 1,024 experts. The dashed line is the grid limit. Surface distance rose from 0.000271 and 0.000263 in seeds 0 and 1 to 0.001007 in seed 2. The orange points belong to a disconnected component.}
+
+All 1,020 fits yielded a mesh. An exploratory check for detached components touching the grid boundary flagged 12 meshes, including just one of the 300 main fits. We kept every case. On Thingi10K, C has a lower median surface distance than D, while D has a lower arithmetic mean (0.000177 versus 0.000195).
+
+\code{\py{metrics}{86}{Zero surface extraction}\quad $\cdot$ \quad\py{metrics}{116}{Triangle distances}\quad $\cdot$ \quad\file{moe_sdf/thingi.csv}{Design identifiers}}
+\newpage
+\topic{8 \quad DISCUSSION}{Which model would we choose?}
+\sub{8.1 \quad The price of a faster query}
+With fixed feature width, E's warm latency stayed between 0.619 and 0.631 ms as the expert count increased from 64 to 16,384. At the trained budget of 1,024, however, E's median paired band error was 2.19 times C's on ShapeNet and 2.30 times C's on Thingi10K. E also changes the spatial widths and introduces key biases. The gap measures the difference between two complete models.
+
+We tested how much the trained E depends on its feature map by replacing its gate with its own exact formula at the same weights. This raised the median error on both datasets.
+
+{\small\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Dataset & Trained E & Exact gate at E weights & Attention $L_1$ gap\\
+\midrule
+ShapeNet & 0.000316 & 0.01471 & 0.547\\
+Thingi10K & 0.000308 & 0.02022 & 0.665\\
+\bottomrule
+\end{tabular*}}
+\captionline{Table 4}{Band MAE under two evaluation rules at $K=1{,}024$. The last column measures the distance between attention distributions. The exact gate received no separate training.}
+
+The learned weights depend strongly on the fixed projection. This experiment gives no estimate of the accuracy we would obtain by training the exact gate from scratch. A direct follow-up would train both gates with the same spatial parameterization and vary the feature count.
+
+\sub{8.2 \quad Limits of the comparison}
+We fit individual objects and evaluate new points on those objects. The ten airplanes cover only one category. In addition, reconstruction quality refers to prepared surfaces. On Thingi10K the median paired C/A band error ratio was 0.540 for the six original surfaces and 0.683 for the four repaired surfaces. The objects differ in geometry, so the contrast cannot identify a causal effect of repair.
+
+All 300 main fits improved their band error from update 4,500 to 6,000. The rankings describe an equal update budget. Longer training could change them.
+
+\sub{8.3 \quad Conclusion}
+We would choose C with 1,024 experts for accuracy on these objects. The largest improvement came from teaching the mixture to discount distant experts. Spreading the anchors produced a smaller, consistent benefit at this budget. We would consider 512 experts when fitting time matters, or a cached gate for many repeated queries if the application can tolerate the measured loss of fidelity. For applications that require a clean mesh, we would inspect the extracted surface alongside the distance errors.
+
+\code{\py{models}{149}{Feature attention}\quad $\cdot$ \quad\py{metrics}{150}{Evaluation}\quad $\cdot$ \quad\py{analysis}{217}{Paired estimates}}
+\newpage
+\topic{APPENDIX A}{Reproduction and sensitivity checks}
+\sub{A.1 \quad Reproducing a number}
+Open the \file{experiments.ipynb}{notebook} or the accompanying CSV. For each object at the main setting, average band MAE over seeds 0, 1 and 2 for C and A separately. Divide C's average by A's. Take the median of those ten ratios in each dataset. Subtract the result from one to obtain the paired reduction. This differs slightly from dividing the two medians in Table 2.
+
+Omitting one object at a time gives C/A ratios from 0.570 to 0.571 on ShapeNet and 0.572 to 0.574 on Thingi10K. Excluding Thingi10K design file 1619332, whose internal faces motivated a check of visible surface displacement, changes its dataset ratio from 0.57264 to 0.57156.
+
+The five paired band comparisons (B/A, C/B, C/D, E/C and C/A) each have ten differences of the same sign within each dataset. Exact two-sided signed-rank tests on log ratios give $p=0.00195$, or $0.00977$ after Holm adjustment across the five comparisons per dataset. These tests assume independent objects and symmetric paired log differences under the null. With fixed cohorts of ten, we emphasize effect sizes. The seeds are repeated measurements.
+
+\sub{A.2 \quad Scheduling and implementation}
+The slower observed Mac pilot time for each of A--E was 161.1, 195.1, 276.5, 281.1 and 124.9 seconds, respectively. Applying those rates to 60 baseline fits and 240 fits per mixture gives 61.2 serial hours, conservatively pricing smaller mixtures at $K=1{,}024$. Reconstructing the planning allowance with 75\% utilization and a 45-minute reserve yields $61.2/0.75+0.75\approx82.3$ hours. This is a scheduling scenario. We did not time the full study on a Mac or Colab.
+
+All models encode coordinates with six Fourier frequencies. A has eight hidden layers of width 237 and a midpoint skip connection. The mixtures use a four-layer trunk of width 256. Both use Softplus activations. The \file{docs/methodology.md}{method notes} give the feature projection, data splits and evaluation details. The \file{docs/gpu_setup.md}{GPU instructions} describe full training with authorized data.
+
+\sub{References and figure credits}
+{\small\raggedright
+{}[1] K. Choromanski. \emph{Data Mining, Fall 2026}, Problem 2, Eqs.~1--3, Columbia University.\\
+{}[2] J. J. Park et al. \emph{DeepSDF}. CVPR, 2019.\\
+{}[3] A. X. Chang et al. \emph{ShapeNet: An Information-Rich 3D Model Repository}. 2015.\\
+{}[4] Q. Zhou and A. Jacobson. \emph{Thingi10K: A Dataset of 10,000 3D-Printing Models}. 2016.\\
+{}[5] K. Choromanski et al. \emph{Rethinking Attention with Performers}. ICLR, 2021.\\
+{}[6] Columbia Data Mining. \emph{Performers}, slides 16--17, 20. \emph{Transformer-based Encoder-Decoder Models}, slides 16--18.\\[3pt]
+Figures 5 and 6 use measurements on Thingi10K files 736124 (Thing 437314, CC BY-SA) and 82326 (Thing 27715, CC BY-NC), respectively. Both plots show our fitted results.\par}
+\code{\file{results/public/pilots.csv}{Mac pilot timings}\quad $\cdot$ \quad\py{forecast}{9}{Forecast rule}\quad $\cdot$ \quad\py{analysis}{54}{Signed-rank test}}
+\end{document}
