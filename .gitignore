@@ -20,7 +20,6 @@ raw/
 cache/
 checkpoints/
 *.npy
-/report/
 results/*
 !results/manifest.csv
 !results/paired.csv

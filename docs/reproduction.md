@@ -4,7 +4,7 @@ To check the results without a GPU, run [experiments.ipynb](../experiments.ipynb
 
 ## What we ran
 
-We split 10 ShapeNet airplanes and 10 Thingi10K objects across seven RTX 4090 GPUs on RunPod. Training took 7.13 GPU-hours in total, or 7.71 including evaluation and other per-fit work. The GPUs ran in parallel.
+We split 10 ShapeNet airplanes and 10 Thingi10K objects across RTX 4090 GPUs on RunPod. Training took 7.13 GPU-hours in total, or 7.71 including evaluation and other per-fit work. The GPUs ran in parallel.
 
 For each object and seed (0, 1, 2), we fit one baseline and four mixtures at 128, 256, 512 and 1,024 experts. Each fit used 6,000 Adam updates with batches of 16,384 points. We used the same reference surface and test points for all models on each object.
 
@@ -12,7 +12,10 @@ We measured near-surface field error and surface distance. For each metric, we a
 
 ## Run it again
 
-Use Python 3.11 or 3.12 with CUDA-enabled PyTorch. Place your authorized ShapeNet archive at `data/02691156.zip` with `02691156/<model_id>/models/model_normalized.obj` for each [airplane](../moe_sdf/airplanes.csv). The script downloads the Thingi10K files.
+Use Python 3.11 or 3.12 with CUDA-enabled PyTorch.
+
+- **ShapeNetCore v2.** Register on Hugging Face, request access on the [ShapeNetCore page](https://huggingface.co/datasets/ShapeNet/ShapeNetCore) and accept the terms. After approval, download the airplane synset `02691156`. Save it locally as `data/02691156.zip` with entries `02691156/<model_id>/models/model_normalized.obj` for the [ten IDs](../moe_sdf/airplanes.csv). Each user needs authorized access. Do not redistribute the archive or meshes.
+- **Thingi10K.** The preparation command downloads the [selected files](../moe_sdf/thingi.csv) from [Thingi10K](https://huggingface.co/datasets/Thingi10K/Thingi10K/tree/main/raw_meshes) as `raw_meshes/<object_id>.stl`. See the [manifest](../results/manifest.csv) for the individual licenses and checksums.
 
 ```bash
 python -m pip install -r requirements.txt
