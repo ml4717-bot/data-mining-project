@@ -20,9 +20,11 @@ raw/
 cache/
 checkpoints/
 *.npy
+/report/
 results/*
 !results/public/
 !results/study/
 results/study/*
 !results/study/*.csv
 !results/study/timing*.json
+!results/study/scaling.png

@@ -8,7 +8,7 @@ We split 10 ShapeNet airplanes and 10 Thingi10K objects across seven RTX 4090 GP
 
 For each object and seed (0, 1, 2), we fit one baseline and four mixtures at 128, 256, 512 and 1,024 experts. Each fit used 6,000 Adam updates with batches of 16,384 points. We used the same reference surface and test points for all models on each object.
 
-We measured near-surface field error and surface distance. For each metric, we averaged the three seeds per object and reported the median across objects in each dataset. The [report](../report/report.pdf) gives the model equations and paired comparisons.
+We measured near-surface field error and surface distance. For each metric, we averaged the three seeds per object and reported the median across objects in each dataset. See the [model definitions](../moe_sdf/models.py) and [paired comparisons](../results/study/paired.csv).
 
 ## Run it again
 

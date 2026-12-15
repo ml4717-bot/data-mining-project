@@ -4,21 +4,21 @@ Philip Henriquez, Martin Lozano and Willard Anderson
 
 Columbia University · Data Mining · Project 2
 
-[Report](report/report.pdf) · [Results notebook](experiments.ipynb) · [Measurements](results/study/runs.csv) · [Training example](training.ipynb)
+[Results notebook](experiments.ipynb) · [Measurements](results/study/runs.csv) · [Training example](training.ipynb)
 
 We fitted a signed distance field to each of ten ShapeNet airplanes and ten Thingi10K objects. A local expert starts with a tangent plane and learns a correction. We wanted to know when combining these estimates beats a single neural network.
 
-At 1,024 experts, adding a distance penalty to softmax changed the result on **all 20 objects**. Plain softmax lost to the single network on every object. With the penalty and farthest point sampling, the median paired reduction in near-surface error was **42.9% on ShapeNet and 42.7% on Thingi10K**. Surface distance improved on 19 objects. Section 7 looks at the exception.
+At 1,024 experts, adding a distance penalty to softmax changed the result on **all 20 objects**. Plain softmax lost to the single network on every object. With the penalty and farthest point sampling, the median paired reduction in near-surface error was **42.9% on ShapeNet and 42.7% on Thingi10K**. Surface distance improved on 19 objects. The [results notebook](experiments.ipynb) examines the exception, Thingi10K object 82326.
 
-![Median near-surface error by number of experts on the two datasets](report/figures/scaling.png)
+![Median near-surface error by number of experts on the two datasets](results/study/scaling.png)
 
-| Model | What changes | Report |
-|---|---|---|
-| A | One neural network predicts distance directly | §3 |
-| B | Softmax combines local estimates | §2 |
-| C | Distant experts receive less weight | §4 |
-| D | Random surface points take the place of farthest point sampling | §5 |
-| E | A feature map lets us cache the mixture for repeated queries | §6 |
+| Model | What changes |
+|---|---|
+| A | One neural network predicts distance directly |
+| B | Softmax combines local estimates |
+| C | Distant experts receive less weight |
+| D | Random surface points take the place of farthest point sampling |
+| E | A feature map lets us cache the mixture for repeated queries |
 
 ## Reproduce the comparisons
 
