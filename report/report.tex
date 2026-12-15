@@ -237,7 +237,7 @@ The five paired band comparisons (B/A, C/B, C/D, E/C and C/A) each have ten diff
 \sub{A.2 \quad Scheduling and implementation}
 The slower observed Mac pilot time for each of A--E was 161.1, 195.1, 276.5, 281.1 and 124.9 seconds, respectively. Applying those rates to 60 baseline fits and 240 fits per mixture gives 61.2 serial hours, conservatively pricing smaller mixtures at $K=1{,}024$. Reconstructing the planning allowance with 75\% utilization and a 45-minute reserve yields $61.2/0.75+0.75\approx82.3$ hours. This is a scheduling scenario. We did not time the full study on a Mac or Colab.
 
-All models encode coordinates with six Fourier frequencies. A has eight hidden layers of width 237 and a midpoint skip connection. The mixtures use a four-layer trunk of width 256. Both use Softplus activations. The \file{docs/methodology.md}{method notes} give the feature projection, data splits and evaluation details. The \file{docs/gpu_setup.md}{GPU instructions} describe full training with authorized data.
+All models encode coordinates with six Fourier frequencies. A has eight hidden layers of width 237 and a midpoint skip connection. The mixtures use a four-layer trunk of width 256. Both use Softplus activations. Our \file{docs/reproduction.md}{reproduction guide} covers data preparation, GPU training and evaluation.
 
 \sub{References and figure credits}
 {\small\raggedright

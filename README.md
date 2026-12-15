@@ -40,4 +40,4 @@ python -m unittest discover -s tests
 python run.py run --quick --device cpu --root work/torus
 ```
 
-[Training notebook](training.ipynb) walks through the same example. [Method notes](docs/methodology.md) give the equations and data preparation. [GPU instructions](docs/gpu_setup.md) cover the full run and access to the source datasets.
+The [training notebook](training.ipynb) walks through the torus example. See [Reproducing the experiments](docs/reproduction.md) for the datasets, GPU setup and full run.
