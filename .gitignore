@@ -22,9 +22,11 @@ checkpoints/
 *.npy
 /report/
 results/*
-!results/public/
-!results/study/
-results/study/*
-!results/study/*.csv
-!results/study/timing*.json
-!results/study/scaling.png
+!results/manifest.csv
+!results/paired.csv
+!results/runs.csv
+!results/sampler.csv
+!results/scaling.png
+!results/summary.csv
+!results/timing-bulk.json
+!results/timing.json

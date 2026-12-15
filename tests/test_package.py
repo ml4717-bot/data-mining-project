@@ -71,7 +71,7 @@ class StudyResults(unittest.TestCase):
         import csv
         from moe_sdf.protocol import jobs
 
-        study = ROOT / "results/study"
+        study = ROOT / "results"
         with (study / "manifest.csv").open() as f:
             objects = {(r["dataset"], r["object_id"]) for r in csv.DictReader(f)}
         expected = {

@@ -1,6 +1,6 @@
 # Reproducing the experiments
 
-To check the results without a GPU, run [experiments.ipynb](../experiments.ipynb). It reads the [1,020 saved fits](../results/study/runs.csv).
+To check the results without a GPU, run [experiments.ipynb](../experiments.ipynb). It reads the [1,020 saved fits](../results/runs.csv).
 
 ## What we ran
 
@@ -8,7 +8,7 @@ We split 10 ShapeNet airplanes and 10 Thingi10K objects across seven RTX 4090 GP
 
 For each object and seed (0, 1, 2), we fit one baseline and four mixtures at 128, 256, 512 and 1,024 experts. Each fit used 6,000 Adam updates with batches of 16,384 points. We used the same reference surface and test points for all models on each object.
 
-We measured near-surface field error and surface distance. For each metric, we averaged the three seeds per object and reported the median across objects in each dataset. See the [model definitions](../moe_sdf/models.py) and [paired comparisons](../results/study/paired.csv).
+We measured near-surface field error and surface distance. For each metric, we averaged the three seeds per object and reported the median across objects in each dataset. See the [model definitions](../moe_sdf/models.py) and [paired comparisons](../results/paired.csv).
 
 ## Run it again
 
@@ -23,7 +23,7 @@ python inspect_meshes.py --dataset thingi10k --root work/thingi
 python inspect_meshes.py --dataset shapenet --root work/planes
 ```
 
-Check the IDs against the [manifest](../results/study/manifest.csv) and inspect the slices in each `qc/` folder. We repaired all ten airplanes and four Thingi10K meshes. Repair can close openings or leave hollow sections.
+Check the IDs against the [manifest](../results/manifest.csv) and inspect the slices in each `qc/` folder. We repaired all ten airplanes and four Thingi10K meshes. Repair can close openings or leave hollow sections.
 
 These commands run on one GPU. To split a dataset across two GPUs, run its command twice, once on each device. Add `--shard 0/2` on the first and `--shard 1/2` on the second.
 
