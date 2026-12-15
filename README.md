@@ -32,7 +32,9 @@ Each object has three seeds. For each seed we fit A once and B through E at 128,
 - [Training](moe_sdf/train.py) fits each object. [Metrics](moe_sdf/metrics.py) scores the field and extracts the surface.
 - [Analysis](moe_sdf/analysis.py) pairs objects. [Benchmark](moe_sdf/benchmark.py) measures setup and warm queries separately.
 
-To train the small torus example, use Python 3.11 or 3.12 from the project root.
+## Local setup
+
+Use Python 3.11 or 3.12. The same [requirements file](requirements.txt) covers both notebooks and training. From the project root, install the dependencies, run the tests and fit a small torus on the CPU.
 
 ```bash
 python -m pip install -r requirements.txt
