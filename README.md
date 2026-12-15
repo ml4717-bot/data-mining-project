@@ -1,45 +1,48 @@
-# When do local experts improve signed distance fields?
-
-Philip Henriquez, Martin Lozano and Willard Anderson
+# Signed distance fields with local experts
 
 Columbia University · Data Mining · Project 2
 
-[Results notebook](experiments.ipynb) · [Measurements](results/runs.csv) · [Training example](training.ipynb)
+Philip Henriquez, Martin Lozano and Willard Anderson
 
-We fitted a signed distance field to each of ten ShapeNet airplanes and ten Thingi10K objects. A local expert starts with a tangent plane and learns a correction. We wanted to know when combining these estimates beats a single neural network.
+A signed distance field gives the distance to an object's surface and indicates whether a point is inside or outside. We compared a single neural network with four mixtures of local experts to study how expert placement and attention affect reconstruction error and query time.
 
-At 1,024 experts, adding a distance penalty to softmax changed the result on **all 20 objects**. Plain softmax lost to the single network on every object. With the penalty and farthest point sampling, the median paired reduction in near-surface error was **42.9% on ShapeNet and 42.7% on Thingi10K**. Surface distance improved on 19 objects. The [results notebook](experiments.ipynb) examines the exception, Thingi10K object 82326.
+We ran 1,020 fits on RunPod across 10 ShapeNet airplanes and 10 Thingi10K objects. For each object and each of three seeds, we trained the baseline once and each mixture at 128, 256, 512 and 1,024 experts. The accompanying report presents the findings.
 
-![Median near-surface error by number of experts on the two datasets](results/scaling.png)
+## Where to start
 
-| Model | What changes |
+- **Review the study.** [experiments.ipynb](experiments.ipynb) rebuilds the comparisons on a CPU using the saved measurements. No meshes are needed.
+- **Train a model.** [training.ipynb](training.ipynb) demonstrates all five models on a synthetic torus.
+
+## Repository guide
+
+| Path | Purpose |
 |---|---|
-| A | One neural network predicts distance directly |
-| B | Softmax combines local estimates |
-| C | Distant experts receive less weight |
-| D | Random surface points take the place of farthest point sampling |
-| E | A feature map lets us cache the mixture for repeated queries |
+| [docs/](docs/reproduction.md) | Reproduce the full study, including ShapeNet access and GPU setup. |
+| [moe_sdf/](moe_sdf/) | Prepare geometry, sample anchors, fit the [models](moe_sdf/models.py) and score the reconstructions. |
+| [results/](results/) | Find the final measurements and comparisons listed below. |
+| [tests/](tests/) | Check model equations, geometry, training, metrics and experiment coverage. |
+| [run.py](run.py) | Launch experiments, benchmark queries and generate tables. |
+| [inspect_meshes.py](inspect_meshes.py) | Inspect cross-sections of prepared meshes before training. |
+| [requirements.txt](requirements.txt) | Install dependencies for the notebooks, scripts and tests. |
 
-## Reproduce the comparisons
+## Reading the results files
 
-Open [experiments.ipynb](experiments.ipynb) to see the outputs. Run it from the extracted project folder with pandas and Matplotlib, or open it in Colab and upload the accompanying ZIP when prompted. The analysis reads [saved measurements](results/) and needs no GPU, model weights or meshes.
-
-Each object has three seeds. For each seed we fit A once and B through E at 128, 256, 512 and 1,024 experts. This gives 1,020 fits. The main comparison uses 300 of them. We average the seeds within each object before comparing models.
-
-## Follow the implementation
-
-- [Sampling](moe_sdf/sampling.py) selects anchors. [Models](moe_sdf/models.py) implements the tangent estimates, attention and cache.
-- [Training](moe_sdf/train.py) fits each object. [Metrics](moe_sdf/metrics.py) scores the field and extracts the surface.
-- [Analysis](moe_sdf/analysis.py) pairs objects. [Benchmark](moe_sdf/benchmark.py) measures setup and warm queries separately.
+| File | What it records |
+|---|---|
+| [manifest.csv](results/manifest.csv) | Object IDs, licenses, file hashes and which meshes required repair. |
+| [runs.csv](results/runs.csv) | One row per fit, including the model, expert count, seed, errors and training time. |
+| [summary.csv](results/summary.csv) | Metrics by dataset, model and expert count after averaging seeds within each object. |
+| [paired.csv](results/paired.csv) | Matched comparisons on the same objects, with 1,024 experts for each mixture. |
+| [sampler.csv](results/sampler.csv) | Farthest point sampling versus random surface sampling at each expert count. |
+| [scaling.png](results/scaling.png) | Near-surface error plotted against the number of experts. |
+| [timing.json](results/timing.json) and [timing-bulk.json](results/timing-bulk.json) | Setup and query times for batches of 1,024 and 16,384 points, respectively. |
 
 ## Local setup
 
-Use Python 3.11 or 3.12. The same [requirements file](requirements.txt) covers both notebooks and training. From the project root, install the dependencies, run the tests and fit a small torus on the CPU.
+With Python 3.11 or 3.12, run these commands from the project root for a short CPU example.
 
 ```bash
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests
 python run.py run --quick --device cpu --root work/torus
 ```
-
-The [training notebook](training.ipynb) walks through the torus example. See [Reproducing the experiments](docs/reproduction.md) for the datasets, GPU setup and full run.
